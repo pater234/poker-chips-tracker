@@ -4,20 +4,60 @@ import { generateId } from '../utils/gameCode'
 
 const GameContext = createContext(null)
 
+const DEFAULT_SETTINGS = {
+  smallBlind: 10,
+  bigBlind: 20,
+  betUnit: 'bb',
+  enforceOrder: true,
+}
+
+const emptyBettingRound = {
+  currentTurnIndex: 0,
+  currentBet: 0,
+  contributions: {},
+  foldedPlayerIds: [],
+}
+
+function normalizeGame(game) {
+  if (!game) return game
+  return {
+    ...game,
+    settings: { ...DEFAULT_SETTINGS, ...(game.settings ?? {}) },
+    bettingRound: { ...emptyBettingRound, ...(game.bettingRound ?? {}) },
+  }
+}
+
+function getOrderedPlayers(game) {
+  return Object.values(game.players).sort((a, b) => a.joinedAt - b.joinedAt)
+}
+
+function nextTurnIndex(game, fromIndex) {
+  const players = getOrderedPlayers(game)
+  if (players.length === 0) return 0
+
+  const folded = new Set(game.bettingRound?.foldedPlayerIds ?? [])
+  for (let offset = 1; offset <= players.length; offset += 1) {
+    const candidate = (fromIndex + offset) % players.length
+    if (!folded.has(players[candidate].id)) return candidate
+  }
+  return fromIndex % players.length
+}
+
 function reducer(state, action) {
   const { game, currentPlayerId } = state
   switch (action.type) {
     case 'LOAD_GAME':
-      return { game: action.game, currentPlayerId: action.playerId }
+      return { game: normalizeGame(action.game), currentPlayerId: action.playerId }
 
     case 'JOIN': {
       const id = generateId()
       const player = { id, name: action.name, chips: 1000, joinedAt: Date.now() }
       const event = { id: generateId(), type: 'join', playerId: id, playerName: action.name, amount: null, timestamp: Date.now() }
+      const normalized = normalizeGame(game)
       const newGame = {
-        ...game,
-        players: { ...game.players, [id]: player },
-        events: [...game.events, event],
+        ...normalized,
+        players: { ...normalized.players, [id]: player },
+        events: [...normalized.events, event],
       }
       saveGame(newGame.gameCode, newGame)
       sessionStorage.setItem('poker_player_id', id)
@@ -34,6 +74,110 @@ function reducer(state, action) {
         ...game,
         players: { ...game.players, [playerId]: { ...player, chips: newChips } },
         events: [...game.events, event],
+      }
+      saveGame(newGame.gameCode, newGame)
+      return { ...state, game: newGame }
+    }
+
+    case 'POKER_ACTION': {
+      const normalized = normalizeGame(game)
+      const { playerId, pokerAction, amount = 0 } = action
+      const player = normalized.players[playerId]
+      if (!player) return state
+
+      const orderedPlayers = getOrderedPlayers(normalized)
+      const activeIndex = orderedPlayers.findIndex(p => p.id === playerId)
+      const bettingRound = normalized.bettingRound
+      const folded = new Set(bettingRound.foldedPlayerIds)
+      if (folded.has(playerId)) return { ...state, game: normalized }
+
+      if (normalized.settings.enforceOrder) {
+        const currentPlayer = orderedPlayers[bettingRound.currentTurnIndex]
+        if (currentPlayer?.id !== playerId) return { ...state, game: normalized }
+      }
+
+      const previousContribution = bettingRound.contributions[playerId] ?? 0
+      let chipChange = 0
+      let currentBet = bettingRound.currentBet
+      let contributions = bettingRound.contributions
+      let foldedPlayerIds = bettingRound.foldedPlayerIds
+
+      if (pokerAction === 'fold') {
+        foldedPlayerIds = [...new Set([...foldedPlayerIds, playerId])]
+      } else if (pokerAction === 'call') {
+        chipChange = Math.min(player.chips, Math.max(0, currentBet - previousContribution))
+        contributions = { ...contributions, [playerId]: previousContribution + chipChange }
+      } else if (pokerAction === 'raise') {
+        chipChange = Math.min(player.chips, Math.max(0, amount))
+        const newContribution = previousContribution + chipChange
+        currentBet = Math.max(currentBet, newContribution)
+        contributions = { ...contributions, [playerId]: newContribution }
+      }
+
+      const event = {
+        id: generateId(),
+        type: 'pokerAction',
+        action: pokerAction,
+        playerId,
+        playerName: player.name,
+        amount: chipChange,
+        unit: normalized.settings.betUnit,
+        timestamp: Date.now(),
+      }
+      const nextGameForTurn = {
+        ...normalized,
+        bettingRound: { ...bettingRound, foldedPlayerIds },
+      }
+      const newGame = {
+        ...normalized,
+        players: {
+          ...normalized.players,
+          [playerId]: { ...player, chips: Math.max(0, player.chips - chipChange) },
+        },
+        bettingRound: {
+          currentTurnIndex: nextTurnIndex(nextGameForTurn, activeIndex >= 0 ? activeIndex : bettingRound.currentTurnIndex),
+          currentBet,
+          contributions,
+          foldedPlayerIds,
+        },
+        events: [...normalized.events, event],
+      }
+      saveGame(newGame.gameCode, newGame)
+      return { ...state, game: newGame }
+    }
+
+    case 'UPDATE_SETTINGS': {
+      const normalized = normalizeGame(game)
+      const newGame = {
+        ...normalized,
+        settings: { ...normalized.settings, ...action.settings },
+      }
+      saveGame(newGame.gameCode, newGame)
+      return { ...state, game: newGame }
+    }
+
+    case 'ADVANCE_TURN': {
+      const normalized = normalizeGame(game)
+      const currentIndex = normalized.bettingRound.currentTurnIndex
+      const newGame = {
+        ...normalized,
+        bettingRound: {
+          ...normalized.bettingRound,
+          currentTurnIndex: nextTurnIndex(normalized, currentIndex),
+        },
+      }
+      saveGame(newGame.gameCode, newGame)
+      return { ...state, game: newGame }
+    }
+
+    case 'RESET_BETTING_ROUND': {
+      const normalized = normalizeGame(game)
+      const newGame = {
+        ...normalized,
+        bettingRound: {
+          ...emptyBettingRound,
+          currentTurnIndex: normalized.bettingRound.currentTurnIndex,
+        },
       }
       saveGame(newGame.gameCode, newGame)
       return { ...state, game: newGame }

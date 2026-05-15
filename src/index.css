@@ -48,6 +48,8 @@ body {
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-secondary { background: var(--tab-inactive-bg); color: var(--text-dark); }
 .btn-secondary:hover { background: var(--border); }
+.btn-danger { background: #fee2e2; color: #991b1b; }
+.btn-danger:hover { background: #fecaca; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Inputs */
@@ -142,6 +144,26 @@ body {
 .chip-count-row { text-align: center; }
 .chip-count-label { font-size: 12px; color: var(--text-muted); font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
 .chip-count { font-size: 48px; font-weight: 800; color: var(--chip-color); line-height: 1; }
+.betting-status {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  background: var(--tab-inactive-bg); border-radius: 12px; padding: 10px;
+}
+.betting-status > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.betting-status strong { color: var(--text-dark); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-label {
+  color: var(--text-muted); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.4px; text-transform: uppercase;
+}
+.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.setting-field {
+  display: flex; align-items: center; gap: 8px;
+  border: 2px solid var(--border); border-radius: 12px; padding: 8px 10px;
+}
+.setting-field span { color: var(--text-muted); font-size: 12px; font-weight: 800; }
+.blind-input {
+  width: 100%; min-width: 0; border: none; outline: none;
+  color: var(--text-dark); font-size: 16px; font-weight: 700;
+}
 
 .mode-toggle { display: flex; background: var(--tab-inactive-bg); border-radius: 100px; padding: 4px; gap: 4px; }
 .mode-btn {
@@ -150,6 +172,11 @@ body {
   background: transparent; color: var(--text-muted);
 }
 .mode-btn.active { background: var(--card-bg); color: var(--text-dark); box-shadow: 0 1px 4px rgba(0,0,0,0.15); }
+.order-toggle {
+  display: flex; align-items: center; gap: 8px;
+  color: var(--text-dark); font-size: 14px; font-weight: 700;
+}
+.order-toggle input { width: 18px; height: 18px; accent-color: var(--primary); }
 
 .amount-row { display: flex; align-items: center; gap: 8px; }
 .stepper-btn {
@@ -167,6 +194,28 @@ body {
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
   background: var(--primary); cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+}
+.amount-summary {
+  text-align: center; font-weight: 800; font-size: 18px; color: var(--text-dark);
+}
+.amount-summary span { color: var(--text-muted); font-size: 13px; font-weight: 700; }
+.turn-note {
+  background: #fef3c7; color: #92400e; border-radius: 10px;
+  padding: 8px 10px; font-size: 13px; font-weight: 700; text-align: center;
+}
+.action-grid {
+  display: grid; grid-template-columns: 1fr 1fr 0.8fr; gap: 8px;
+}
+.action-grid .btn,
+.round-controls .btn { padding: 11px 10px; font-size: 14px; white-space: nowrap; }
+.round-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.take-panel {
+  display: flex; flex-direction: column; gap: 10px;
+  border-top: 1px solid var(--border); padding-top: 14px;
+}
+.take-heading {
+  color: var(--text-muted); font-size: 12px; font-weight: 800;
+  letter-spacing: 0.4px; text-transform: uppercase; text-align: center;
 }
 
 /* Join overlay */

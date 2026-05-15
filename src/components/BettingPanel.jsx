@@ -1,43 +1,70 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useGame } from '../store/useGameStore'
 
 const TAKE_MAX = 500
-const DEFAULT_AMOUNT = 50
+
+function orderedPlayers(game) {
+  return Object.values(game.players).sort((a, b) => a.joinedAt - b.joinedAt)
+}
+
+function clamp(val, min, max) {
+  return Math.min(max, Math.max(min, val))
+}
 
 export default function BettingPanel() {
   const { game, currentPlayerId, dispatch } = useGame()
-  const [mode, setMode] = useState('bet')
-  const [amount, setAmount] = useState(DEFAULT_AMOUNT)
+  const [raiseUnits, setRaiseUnits] = useState(1)
+  const [takeAmount, setTakeAmount] = useState(50)
 
   const player = game?.players[currentPlayerId]
+  const settings = game?.settings ?? { smallBlind: 10, bigBlind: 20, betUnit: 'bb', enforceOrder: true }
+  const bettingRound = game?.bettingRound ?? { currentTurnIndex: 0, currentBet: 0, contributions: {}, foldedPlayerIds: [] }
+  const players = useMemo(() => (game ? orderedPlayers(game) : []), [game])
   if (!player) return null
 
-  const max = mode === 'bet' ? Math.max(0, player.chips) : TAKE_MAX
-  const clamp = (val) => Math.min(max, Math.max(1, val))
+  const unitValue = settings.betUnit === 'sb' ? settings.smallBlind : settings.bigBlind
+  const unitLabel = settings.betUnit.toUpperCase()
+  const contribution = bettingRound.contributions[currentPlayerId] ?? 0
+  const toCall = Math.max(0, bettingRound.currentBet - contribution)
+  const currentTurnPlayer = players[bettingRound.currentTurnIndex]
+  const isFolded = bettingRound.foldedPlayerIds.includes(currentPlayerId)
+  const isYourTurn = !settings.enforceOrder || currentTurnPlayer?.id === currentPlayerId
+  const maxRaiseUnits = Math.max(1, Math.floor(Math.max(0, player.chips - toCall) / unitValue))
+  const safeRaiseUnits = clamp(raiseUnits, 1, maxRaiseUnits)
+  const raiseBy = safeRaiseUnits * unitValue
+  const raiseTotal = Math.min(player.chips, toCall + raiseBy)
+  const takeMax = TAKE_MAX
+  const take = clamp(takeAmount, 1, takeMax)
+  const raisePct = maxRaiseUnits > 1 ? `${Math.round(((safeRaiseUnits - 1) / (maxRaiseUnits - 1)) * 100)}%` : '100%'
+  const takePct = takeMax > 1 ? `${Math.round(((take - 1) / (takeMax - 1)) * 100)}%` : '100%'
+  const canAct = isYourTurn && !isFolded && player.chips > 0
+  const canCall = isYourTurn && !isFolded && toCall <= player.chips
+  const canRaise = canAct && raiseTotal > toCall
 
-  const handleAmountChange = (val) => {
-    const clamped = Math.min(max, Math.max(1, val))
-    setAmount(clamped)
+  const updateSettings = settingsUpdate => {
+    dispatch({ type: 'UPDATE_SETTINGS', settings: settingsUpdate })
   }
 
-  const handleSlider = (e) => {
-    setAmount(Number(e.target.value))
+  const handleCall = () => {
+    if (!canCall) return
+    dispatch({ type: 'POKER_ACTION', playerId: currentPlayerId, pokerAction: 'call' })
   }
 
-  const handleMinus = () => setAmount(prev => clamp(prev - 10))
-  const handlePlus = () => setAmount(prev => clamp(prev + 10))
-
-  const handleAction = () => {
-    if (amount <= 0) return
-    if (mode === 'bet' && player.chips === 0) return
-    dispatch({ type: mode === 'bet' ? 'BET' : 'TAKE', playerId: currentPlayerId, amount })
-    setAmount(DEFAULT_AMOUNT)
+  const handleRaise = () => {
+    if (!canRaise) return
+    dispatch({ type: 'POKER_ACTION', playerId: currentPlayerId, pokerAction: 'raise', amount: raiseTotal })
+    setRaiseUnits(1)
   }
 
-  const isDisabled = amount <= 0 || (mode === 'bet' && player.chips === 0)
+  const handleFold = () => {
+    if (!isYourTurn || isFolded) return
+    dispatch({ type: 'POKER_ACTION', playerId: currentPlayerId, pokerAction: 'fold' })
+  }
 
-  // Percentage for slider fill: how far through [1, max] the current amount is
-  const pct = max > 1 ? `${Math.round(((amount - 1) / (max - 1)) * 100)}%` : '100%'
+  const handleTake = () => {
+    dispatch({ type: 'TAKE', playerId: currentPlayerId, amount: take })
+    setTakeAmount(50)
+  }
 
   return (
     <div className="betting-panel">
@@ -46,47 +73,131 @@ export default function BettingPanel() {
         <div className="chip-count">{player.chips}</div>
       </div>
 
-      <div className="mode-toggle">
-        {['bet', 'take'].map(m => (
+      <div className="betting-status">
+        <div>
+          <span className="status-label">To act</span>
+          <strong>{currentTurnPlayer?.name ?? 'No players'}</strong>
+        </div>
+        <div>
+          <span className="status-label">Current bet</span>
+          <strong>{bettingRound.currentBet}</strong>
+        </div>
+      </div>
+
+      <div className="settings-grid">
+        <label className="setting-field">
+          <span>SB</span>
+          <input
+            className="blind-input"
+            type="number"
+            min="1"
+            step="1"
+            value={settings.smallBlind}
+            onChange={e => updateSettings({ smallBlind: Math.max(1, Number(e.target.value) || 1) })}
+          />
+        </label>
+        <label className="setting-field">
+          <span>BB</span>
+          <input
+            className="blind-input"
+            type="number"
+            min="1"
+            step="1"
+            value={settings.bigBlind}
+            onChange={e => updateSettings({ bigBlind: Math.max(1, Number(e.target.value) || 1) })}
+          />
+        </label>
+      </div>
+
+      <div className="mode-toggle" aria-label="Bet unit">
+        {['sb', 'bb'].map(unit => (
           <button
-            key={m}
-            className={`mode-btn ${mode === m ? 'active' : ''}`}
+            key={unit}
+            className={`mode-btn ${settings.betUnit === unit ? 'active' : ''}`}
             onClick={() => {
-              setMode(m)
-              setAmount(DEFAULT_AMOUNT)
+              updateSettings({ betUnit: unit })
+              setRaiseUnits(1)
             }}
           >
-            {m.charAt(0).toUpperCase() + m.slice(1)}
+            {unit.toUpperCase()}
           </button>
         ))}
       </div>
 
+      <label className="order-toggle">
+        <input
+          type="checkbox"
+          checked={settings.enforceOrder}
+          onChange={e => updateSettings({ enforceOrder: e.target.checked })}
+        />
+        <span>Use betting order</span>
+      </label>
+
       <div className="amount-row">
-        <button className="stepper-btn" onClick={handleMinus}>-</button>
+        <button className="stepper-btn" onClick={() => setRaiseUnits(prev => clamp(prev - 1, 1, maxRaiseUnits))}>-</button>
         <input
           type="range"
           className="slider"
           min={1}
-          max={max || 1}
-          value={Math.min(amount, max || 1)}
+          max={maxRaiseUnits}
+          value={safeRaiseUnits}
           step={1}
-          onChange={handleSlider}
-          style={{ '--pct': pct }}
+          onChange={e => setRaiseUnits(Number(e.target.value))}
+          style={{ '--pct': raisePct }}
         />
-        <button className="stepper-btn" onClick={handlePlus}>+</button>
+        <button className="stepper-btn" onClick={() => setRaiseUnits(prev => clamp(prev + 1, 1, maxRaiseUnits))}>+</button>
       </div>
 
-      <div style={{ textAlign: 'center', fontWeight: 700, fontSize: 20, color: 'var(--text-dark)' }}>
-        {amount} chips
+      <div className="amount-summary">
+        Raise by {raiseBy} chips <span>({safeRaiseUnits} {unitLabel})</span>
       </div>
 
-      <button
-        className="btn btn-primary"
-        onClick={handleAction}
-        disabled={isDisabled}
-      >
-        {mode === 'bet' ? `Bet ${amount}` : `Take ${amount}`}
-      </button>
+      {!isYourTurn && (
+        <div className="turn-note">Waiting for {currentTurnPlayer?.name ?? 'the next player'}.</div>
+      )}
+      {isFolded && <div className="turn-note">You folded this betting round.</div>}
+
+      <div className="action-grid">
+        <button className="btn btn-secondary" onClick={handleCall} disabled={!canCall}>
+          {toCall > 0 ? `Call ${toCall}` : 'Check'}
+        </button>
+        <button className="btn btn-primary" onClick={handleRaise} disabled={!canRaise}>
+          {bettingRound.currentBet > 0 ? `Raise ${raiseTotal}` : `Bet ${raiseTotal}`}
+        </button>
+        <button className="btn btn-danger" onClick={handleFold} disabled={!isYourTurn || isFolded}>
+          Fold
+        </button>
+      </div>
+
+      <div className="round-controls">
+        <button className="btn btn-secondary" onClick={() => dispatch({ type: 'ADVANCE_TURN' })}>
+          Next turn
+        </button>
+        <button className="btn btn-secondary" onClick={() => dispatch({ type: 'RESET_BETTING_ROUND' })}>
+          New round
+        </button>
+      </div>
+
+      <div className="take-panel">
+        <div className="take-heading">Settle chips</div>
+        <div className="amount-row">
+          <button className="stepper-btn" onClick={() => setTakeAmount(prev => clamp(prev - unitValue, 1, takeMax))}>-</button>
+          <input
+            type="range"
+            className="slider"
+            min={1}
+            max={takeMax}
+            value={take}
+            step={unitValue}
+            onChange={e => setTakeAmount(Number(e.target.value))}
+            style={{ '--pct': takePct }}
+          />
+          <button className="stepper-btn" onClick={() => setTakeAmount(prev => clamp(prev + unitValue, 1, takeMax))}>+</button>
+        </div>
+        <button className="btn btn-secondary" onClick={handleTake}>
+          Take {take}
+        </button>
+      </div>
     </div>
   )
 }

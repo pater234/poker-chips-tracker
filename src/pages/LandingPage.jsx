@@ -14,6 +14,18 @@ export default function LandingPage() {
     const game = {
       gameCode,
       createdAt: Date.now(),
+      settings: {
+        smallBlind: 10,
+        bigBlind: 20,
+        betUnit: 'bb',
+        enforceOrder: true,
+      },
+      bettingRound: {
+        currentTurnIndex: 0,
+        currentBet: 0,
+        contributions: {},
+        foldedPlayerIds: [],
+      },
       players: {
         [id]: { id, name: name.trim(), chips: 1000, joinedAt: Date.now() },
       },

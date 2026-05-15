@@ -15,6 +15,19 @@ function eventMessage(event) {
   if (type === 'bet') {
     return <><strong>{playerName}</strong> bet {amount} chips.</>
   }
+  if (type === 'pokerAction') {
+    if (event.action === 'fold') {
+      return <><strong>{playerName}</strong> folded.</>
+    }
+    if (event.action === 'call') {
+      return amount > 0
+        ? <><strong>{playerName}</strong> called {amount} chips.</>
+        : <><strong>{playerName}</strong> checked.</>
+    }
+    if (event.action === 'raise') {
+      return <><strong>{playerName}</strong> raised {amount} chips.</>
+    }
+  }
   if (type === 'take') {
     return <><strong>{playerName}</strong> took {amount} chips.</>
   }
