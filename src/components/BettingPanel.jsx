@@ -14,6 +14,19 @@ function BlindBadge({ role }) {
   return <span className={`blind-badge ${role.toLowerCase()}`}>{role}</span>
 }
 
+const HAND_RANKS = [
+  'Royal flush',
+  'Straight flush',
+  'Four of a kind',
+  'Full house',
+  'Flush',
+  'Straight',
+  'Three of a kind',
+  'Two pair',
+  'One pair',
+  'High card',
+]
+
 export default function BettingPanel() {
   const { game, currentPlayerId, dispatch } = useGame()
   const [raiseUnits, setRaiseUnits] = useState(1)
@@ -119,6 +132,18 @@ export default function BettingPanel() {
               )
             })}
           </div>
+        </div>
+
+        <div className="hand-rank-card">
+          <div className="order-heading">
+            <span className="status-label">Best hands</span>
+            <strong>High to low</strong>
+          </div>
+          <ol className="hand-rank-list">
+            {HAND_RANKS.map(hand => (
+              <li key={hand}>{hand}</li>
+            ))}
+          </ol>
         </div>
       </div>
 
