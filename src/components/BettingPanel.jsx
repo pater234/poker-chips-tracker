@@ -9,6 +9,11 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val))
 }
 
+function BlindBadge({ role }) {
+  if (!role) return null
+  return <span className={`blind-badge ${role.toLowerCase()}`}>{role}</span>
+}
+
 export default function BettingPanel() {
   const { game, currentPlayerId, dispatch } = useGame()
   const [raiseUnits, setRaiseUnits] = useState(1)
@@ -41,6 +46,12 @@ export default function BettingPanel() {
   const settleStep = Math.min(unitValue, Math.max(1, settleMax))
   const take = settleMax > 0 ? clamp(takeAmount, 1, settleMax) : 0
   const takePct = settleMax > 1 ? `${Math.round(((take - 1) / (settleMax - 1)) * 100)}%` : '100%'
+
+  const blindRoleFor = playerId => {
+    if (playerId === bettingRound.smallBlindPlayerId) return 'SB'
+    if (playerId === bettingRound.bigBlindPlayerId) return 'BB'
+    return null
+  }
 
   const updateSettings = settingsUpdate => {
     dispatch({ type: 'UPDATE_SETTINGS', settings: settingsUpdate })
@@ -100,6 +111,7 @@ export default function BettingPanel() {
                   <span className="order-position">{index + 1}</span>
                   <span className="order-name">
                     {tablePlayer.name}
+                    <BlindBadge role={blindRoleFor(tablePlayer.id)} />
                     {tablePlayer.id === currentPlayerId && <em>you</em>}
                   </span>
                   <span className="order-amount">{hasFolded ? 'Folded' : playerContribution}</span>

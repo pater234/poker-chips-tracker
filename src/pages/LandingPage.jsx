@@ -26,6 +26,9 @@ export default function LandingPage() {
         contributions: {},
         foldedPlayerIds: [],
         potPaidOut: 0,
+        dealerIndex: 0,
+        smallBlindPlayerId: null,
+        bigBlindPlayerId: null,
       },
       players: {
         [id]: { id, name: name.trim(), chips: 1000, joinedAt: Date.now() },

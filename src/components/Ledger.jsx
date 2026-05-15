@@ -9,10 +9,22 @@ function initials(name) {
     .join('')
 }
 
+function BlindBadge({ role }) {
+  if (!role) return null
+  return <span className={`blind-badge ${role.toLowerCase()}`}>{role}</span>
+}
+
 export default function Ledger() {
   const { game, currentPlayerId } = useGame()
   const players = game ? Object.values(game.players) : []
   const sorted = [...players].sort((a, b) => b.chips - a.chips)
+  const bettingRound = game?.bettingRound ?? {}
+
+  const blindRoleFor = playerId => {
+    if (playerId === bettingRound.smallBlindPlayerId) return 'SB'
+    if (playerId === bettingRound.bigBlindPlayerId) return 'BB'
+    return null
+  }
 
   if (sorted.length === 0) {
     return (
@@ -29,6 +41,7 @@ export default function Ledger() {
           <div className="avatar">{initials(player.name)}</div>
           <div className="ledger-name">
             {player.name}
+            <BlindBadge role={blindRoleFor(player.id)} />
             {player.id === currentPlayerId && (
               <span className="ledger-you"> (you)</span>
             )}

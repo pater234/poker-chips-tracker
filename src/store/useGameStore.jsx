@@ -17,14 +17,47 @@ const emptyBettingRound = {
   contributions: {},
   foldedPlayerIds: [],
   potPaidOut: 0,
+  dealerIndex: 0,
+  smallBlindPlayerId: null,
+  bigBlindPlayerId: null,
+}
+
+function getBlindPositions(players, dealerIndex) {
+  if (players.length < 2) {
+    return {
+      dealerIndex: 0,
+      smallBlindPlayerId: null,
+      bigBlindPlayerId: null,
+      firstToActIndex: 0,
+    }
+  }
+
+  const safeDealerIndex = ((dealerIndex % players.length) + players.length) % players.length
+  const smallBlindIndex = players.length === 2 ? safeDealerIndex : (safeDealerIndex + 1) % players.length
+  const bigBlindIndex = players.length === 2 ? (safeDealerIndex + 1) % players.length : (safeDealerIndex + 2) % players.length
+
+  return {
+    dealerIndex: safeDealerIndex,
+    smallBlindPlayerId: players[smallBlindIndex].id,
+    bigBlindPlayerId: players[bigBlindIndex].id,
+    firstToActIndex: (bigBlindIndex + 1) % players.length,
+  }
 }
 
 function normalizeGame(game) {
   if (!game) return game
+  const players = getOrderedPlayers(game)
+  const bettingRound = { ...emptyBettingRound, ...(game.bettingRound ?? {}) }
+  const blindPositions = getBlindPositions(players, bettingRound.dealerIndex)
   return {
     ...game,
     settings: { ...DEFAULT_SETTINGS, ...(game.settings ?? {}) },
-    bettingRound: { ...emptyBettingRound, ...(game.bettingRound ?? {}) },
+    bettingRound: {
+      ...bettingRound,
+      dealerIndex: blindPositions.dealerIndex,
+      smallBlindPlayerId: bettingRound.smallBlindPlayerId ?? blindPositions.smallBlindPlayerId,
+      bigBlindPlayerId: bettingRound.bigBlindPlayerId ?? blindPositions.bigBlindPlayerId,
+    },
   }
 }
 
@@ -55,9 +88,19 @@ function reducer(state, action) {
       const player = { id, name: action.name, chips: 1000, joinedAt: Date.now() }
       const event = { id: generateId(), type: 'join', playerId: id, playerName: action.name, amount: null, timestamp: Date.now() }
       const normalized = normalizeGame(game)
+      const nextPlayers = { ...normalized.players, [id]: player }
+      const orderedPlayers = Object.values(nextPlayers).sort((a, b) => a.joinedAt - b.joinedAt)
+      const blindPositions = getBlindPositions(orderedPlayers, normalized.bettingRound.dealerIndex)
       const newGame = {
         ...normalized,
-        players: { ...normalized.players, [id]: player },
+        players: nextPlayers,
+        bettingRound: {
+          ...normalized.bettingRound,
+          dealerIndex: blindPositions.dealerIndex,
+          smallBlindPlayerId: blindPositions.smallBlindPlayerId,
+          bigBlindPlayerId: blindPositions.bigBlindPlayerId,
+          currentTurnIndex: blindPositions.firstToActIndex,
+        },
         events: [...normalized.events, event],
       }
       saveGame(newGame.gameCode, newGame)
@@ -136,6 +179,7 @@ function reducer(state, action) {
           [playerId]: { ...player, chips: Math.max(0, player.chips - chipChange) },
         },
         bettingRound: {
+          ...bettingRound,
           currentTurnIndex: nextTurnIndex(nextGameForTurn, activeIndex >= 0 ? activeIndex : bettingRound.currentTurnIndex),
           currentBet,
           contributions,
@@ -173,11 +217,19 @@ function reducer(state, action) {
 
     case 'RESET_BETTING_ROUND': {
       const normalized = normalizeGame(game)
+      const players = getOrderedPlayers(normalized)
+      const nextDealerIndex = players.length > 0
+        ? (normalized.bettingRound.dealerIndex + 1) % players.length
+        : 0
+      const blindPositions = getBlindPositions(players, nextDealerIndex)
       const newGame = {
         ...normalized,
         bettingRound: {
           ...emptyBettingRound,
-          currentTurnIndex: normalized.bettingRound.currentTurnIndex,
+          currentTurnIndex: blindPositions.firstToActIndex,
+          dealerIndex: blindPositions.dealerIndex,
+          smallBlindPlayerId: blindPositions.smallBlindPlayerId,
+          bigBlindPlayerId: blindPositions.bigBlindPlayerId,
         },
       }
       saveGame(newGame.gameCode, newGame)
