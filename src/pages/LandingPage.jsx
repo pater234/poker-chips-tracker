@@ -25,6 +25,7 @@ export default function LandingPage() {
         currentBet: 0,
         contributions: {},
         foldedPlayerIds: [],
+        potPaidOut: 0,
       },
       players: {
         [id]: { id, name: name.trim(), chips: 1000, joinedAt: Date.now() },

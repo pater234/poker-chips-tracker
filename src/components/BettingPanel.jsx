@@ -1,8 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useGame } from '../store/useGameStore'
 
-const TAKE_MAX = 500
-
 function orderedPlayers(game) {
   return Object.values(game.players).sort((a, b) => a.joinedAt - b.joinedAt)
 }
@@ -22,6 +20,8 @@ export default function BettingPanel() {
   const players = useMemo(() => (game ? orderedPlayers(game) : []), [game])
   if (!player) return null
 
+  const potTotal = Object.values(bettingRound.contributions).reduce((sum, value) => sum + value, 0)
+  const potAmount = Math.max(0, potTotal - (bettingRound.potPaidOut ?? 0))
   const unitValue = settings.betUnit === 'sb' ? settings.smallBlind : settings.bigBlind
   const unitLabel = settings.betUnit.toUpperCase()
   const contribution = bettingRound.contributions[currentPlayerId] ?? 0
@@ -33,13 +33,14 @@ export default function BettingPanel() {
   const safeRaiseUnits = clamp(raiseUnits, 1, maxRaiseUnits)
   const raiseBy = safeRaiseUnits * unitValue
   const raiseTotal = Math.min(player.chips, toCall + raiseBy)
-  const takeMax = TAKE_MAX
-  const take = clamp(takeAmount, 1, takeMax)
   const raisePct = maxRaiseUnits > 1 ? `${Math.round(((safeRaiseUnits - 1) / (maxRaiseUnits - 1)) * 100)}%` : '100%'
-  const takePct = takeMax > 1 ? `${Math.round(((take - 1) / (takeMax - 1)) * 100)}%` : '100%'
   const canAct = isYourTurn && !isFolded && player.chips > 0
   const canCall = isYourTurn && !isFolded && toCall <= player.chips
   const canRaise = canAct && raiseTotal > toCall
+  const settleMax = Math.max(0, potAmount)
+  const settleStep = Math.min(unitValue, Math.max(1, settleMax))
+  const take = settleMax > 0 ? clamp(takeAmount, 1, settleMax) : 0
+  const takePct = settleMax > 1 ? `${Math.round(((take - 1) / (settleMax - 1)) * 100)}%` : '100%'
 
   const updateSettings = settingsUpdate => {
     dispatch({ type: 'UPDATE_SETTINGS', settings: settingsUpdate })
@@ -62,6 +63,7 @@ export default function BettingPanel() {
   }
 
   const handleTake = () => {
+    if (take <= 0) return
     dispatch({ type: 'TAKE', playerId: currentPlayerId, amount: take })
     setTakeAmount(50)
   }
@@ -71,6 +73,41 @@ export default function BettingPanel() {
       <div className="chip-count-row">
         <div className="chip-count-label">Your chips</div>
         <div className="chip-count">{player.chips}</div>
+      </div>
+
+      <div className="table-flow">
+        <div className="pot-card">
+          <span className="status-label">Pot</span>
+          <strong>{potAmount}</strong>
+          <span>{Object.keys(bettingRound.contributions).length} in this round</span>
+        </div>
+
+        <div className="order-card">
+          <div className="order-heading">
+            <span className="status-label">Betting order</span>
+            <strong>{settings.enforceOrder ? 'Active' : 'Free act'}</strong>
+          </div>
+          <div className="order-list">
+            {players.map((tablePlayer, index) => {
+              const isCurrent = currentTurnPlayer?.id === tablePlayer.id
+              const hasFolded = bettingRound.foldedPlayerIds.includes(tablePlayer.id)
+              const playerContribution = bettingRound.contributions[tablePlayer.id] ?? 0
+              return (
+                <div
+                  key={tablePlayer.id}
+                  className={`order-row ${isCurrent ? 'current' : ''} ${hasFolded ? 'folded' : ''}`}
+                >
+                  <span className="order-position">{index + 1}</span>
+                  <span className="order-name">
+                    {tablePlayer.name}
+                    {tablePlayer.id === currentPlayerId && <em>you</em>}
+                  </span>
+                  <span className="order-amount">{hasFolded ? 'Folded' : playerContribution}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       </div>
 
       <div className="betting-status">
@@ -181,21 +218,34 @@ export default function BettingPanel() {
       <div className="take-panel">
         <div className="take-heading">Settle chips</div>
         <div className="amount-row">
-          <button className="stepper-btn" onClick={() => setTakeAmount(prev => clamp(prev - unitValue, 1, takeMax))}>-</button>
+          <button
+            className="stepper-btn"
+            onClick={() => setTakeAmount(prev => clamp(prev - settleStep, 1, settleMax))}
+            disabled={settleMax === 0}
+          >
+            -
+          </button>
           <input
             type="range"
             className="slider"
-            min={1}
-            max={takeMax}
+            min={settleMax > 0 ? 1 : 0}
+            max={settleMax || 1}
             value={take}
-            step={unitValue}
+            step={settleStep}
             onChange={e => setTakeAmount(Number(e.target.value))}
             style={{ '--pct': takePct }}
+            disabled={settleMax === 0}
           />
-          <button className="stepper-btn" onClick={() => setTakeAmount(prev => clamp(prev + unitValue, 1, takeMax))}>+</button>
+          <button
+            className="stepper-btn"
+            onClick={() => setTakeAmount(prev => clamp(prev + settleStep, 1, settleMax))}
+            disabled={settleMax === 0}
+          >
+            +
+          </button>
         </div>
-        <button className="btn btn-secondary" onClick={handleTake}>
-          Take {take}
+        <button className="btn btn-secondary" onClick={handleTake} disabled={settleMax === 0}>
+          {settleMax > 0 ? `Take ${take}` : 'Pot empty'}
         </button>
       </div>
     </div>

@@ -16,6 +16,7 @@ const emptyBettingRound = {
   currentBet: 0,
   contributions: {},
   foldedPlayerIds: [],
+  potPaidOut: 0,
 }
 
 function normalizeGame(game) {
@@ -185,14 +186,23 @@ function reducer(state, action) {
 
     case 'TAKE': {
       const { playerId, amount } = action
-      const player = game.players[playerId]
+      const normalized = normalizeGame(game)
+      const player = normalized.players[playerId]
       if (!player) return state
-      const newChips = player.chips + amount
-      const event = { id: generateId(), type: 'take', playerId, playerName: player.name, amount, timestamp: Date.now() }
+      const potTotal = Object.values(normalized.bettingRound.contributions).reduce((sum, value) => sum + value, 0)
+      const availablePot = Math.max(0, potTotal - normalized.bettingRound.potPaidOut)
+      const settledAmount = Math.min(amount, availablePot)
+      if (settledAmount <= 0) return { ...state, game: normalized }
+      const newChips = player.chips + settledAmount
+      const event = { id: generateId(), type: 'take', playerId, playerName: player.name, amount: settledAmount, timestamp: Date.now() }
       const newGame = {
-        ...game,
-        players: { ...game.players, [playerId]: { ...player, chips: newChips } },
-        events: [...game.events, event],
+        ...normalized,
+        bettingRound: {
+          ...normalized.bettingRound,
+          potPaidOut: normalized.bettingRound.potPaidOut + settledAmount,
+        },
+        players: { ...normalized.players, [playerId]: { ...player, chips: newChips } },
+        events: [...normalized.events, event],
       }
       saveGame(newGame.gameCode, newGame)
       return { ...state, game: newGame }
