@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useReducer, useEffect, useRef } from 'react'
 import { saveGame } from './storage'
 import { generateId } from '../utils/gameCode'
+import { buildPots, remainingPotAmount } from '../utils/pots'
 
 const GameContext = createContext(null)
 
@@ -17,6 +18,11 @@ const emptyBettingRound = {
   contributions: {},
   foldedPlayerIds: [],
   potPaidOut: 0,
+  potPayouts: {},
+  showdownVotes: {},
+  showdownRanks: {},
+  showdownHands: {},
+  showdownConfirmations: {},
   dealerIndex: 0,
   smallBlindPlayerId: null,
   bigBlindPlayerId: null,
@@ -40,7 +46,59 @@ function getBlindPositions(players, dealerIndex) {
     dealerIndex: safeDealerIndex,
     smallBlindPlayerId: players[smallBlindIndex].id,
     bigBlindPlayerId: players[bigBlindIndex].id,
-    firstToActIndex: (bigBlindIndex + 1) % players.length,
+    firstToActIndex: smallBlindIndex,
+  }
+}
+
+function postBlinds(game, bettingRound) {
+  const smallBlindPlayer = game.players[bettingRound.smallBlindPlayerId]
+  const bigBlindPlayer = game.players[bettingRound.bigBlindPlayerId]
+  const contributions = {}
+  const updatedPlayers = { ...game.players }
+  const events = []
+
+  if (smallBlindPlayer) {
+    const amount = Math.min(smallBlindPlayer.chips, game.settings.smallBlind)
+    if (amount > 0) {
+      contributions[smallBlindPlayer.id] = amount
+      updatedPlayers[smallBlindPlayer.id] = { ...smallBlindPlayer, chips: smallBlindPlayer.chips - amount }
+      events.push({
+        id: generateId(),
+        type: 'blind',
+        blind: 'small',
+        playerId: smallBlindPlayer.id,
+        playerName: smallBlindPlayer.name,
+        amount,
+        timestamp: Date.now(),
+      })
+    }
+  }
+
+  if (bigBlindPlayer) {
+    const amount = Math.min(bigBlindPlayer.chips, game.settings.bigBlind)
+    if (amount > 0) {
+      contributions[bigBlindPlayer.id] = (contributions[bigBlindPlayer.id] ?? 0) + amount
+      updatedPlayers[bigBlindPlayer.id] = { ...bigBlindPlayer, chips: bigBlindPlayer.chips - amount }
+      events.push({
+        id: generateId(),
+        type: 'blind',
+        blind: 'big',
+        playerId: bigBlindPlayer.id,
+        playerName: bigBlindPlayer.name,
+        amount,
+        timestamp: Date.now(),
+      })
+    }
+  }
+
+  return {
+    players: updatedPlayers,
+    bettingRound: {
+      ...bettingRound,
+      contributions,
+      currentBet: Math.max(0, ...Object.values(contributions)),
+    },
+    events,
   }
 }
 
@@ -77,6 +135,19 @@ function nextTurnIndex(game, fromIndex) {
   return fromIndex % players.length
 }
 
+function splitAmount(amount, winnerIds, orderedPlayers) {
+  if (winnerIds.length === 0) return {}
+  const baseShare = Math.floor(amount / winnerIds.length)
+  let remainder = amount % winnerIds.length
+  return orderedPlayers
+    .filter(player => winnerIds.includes(player.id))
+    .reduce((shares, player) => {
+      shares[player.id] = baseShare + (remainder > 0 ? 1 : 0)
+      remainder = Math.max(0, remainder - 1)
+      return shares
+    }, {})
+}
+
 function reducer(state, action) {
   const { game, currentPlayerId } = state
   switch (action.type) {
@@ -91,17 +162,22 @@ function reducer(state, action) {
       const nextPlayers = { ...normalized.players, [id]: player }
       const orderedPlayers = Object.values(nextPlayers).sort((a, b) => a.joinedAt - b.joinedAt)
       const blindPositions = getBlindPositions(orderedPlayers, normalized.bettingRound.dealerIndex)
+      const nextBettingRound = {
+        ...normalized.bettingRound,
+        dealerIndex: blindPositions.dealerIndex,
+        smallBlindPlayerId: blindPositions.smallBlindPlayerId,
+        bigBlindPlayerId: blindPositions.bigBlindPlayerId,
+        currentTurnIndex: blindPositions.firstToActIndex,
+      }
+      const shouldPostBlinds = orderedPlayers.length >= 2 && Object.keys(normalized.bettingRound.contributions).length === 0
+      const blindSetup = shouldPostBlinds
+        ? postBlinds({ ...normalized, players: nextPlayers }, nextBettingRound)
+        : { players: nextPlayers, bettingRound: nextBettingRound, events: [] }
       const newGame = {
         ...normalized,
-        players: nextPlayers,
-        bettingRound: {
-          ...normalized.bettingRound,
-          dealerIndex: blindPositions.dealerIndex,
-          smallBlindPlayerId: blindPositions.smallBlindPlayerId,
-          bigBlindPlayerId: blindPositions.bigBlindPlayerId,
-          currentTurnIndex: blindPositions.firstToActIndex,
-        },
-        events: [...normalized.events, event],
+        players: blindSetup.players,
+        bettingRound: blindSetup.bettingRound,
+        events: [...normalized.events, event, ...blindSetup.events],
       }
       saveGame(newGame.gameCode, newGame)
       sessionStorage.setItem('poker_player_id', id)
@@ -222,39 +298,128 @@ function reducer(state, action) {
         ? (normalized.bettingRound.dealerIndex + 1) % players.length
         : 0
       const blindPositions = getBlindPositions(players, nextDealerIndex)
+      const bettingRound = {
+        ...emptyBettingRound,
+        currentTurnIndex: blindPositions.firstToActIndex,
+        dealerIndex: blindPositions.dealerIndex,
+        smallBlindPlayerId: blindPositions.smallBlindPlayerId,
+        bigBlindPlayerId: blindPositions.bigBlindPlayerId,
+      }
+      const blindSetup = postBlinds(normalized, bettingRound)
+      const event = {
+        id: generateId(),
+        type: 'roundStart',
+        timestamp: Date.now(),
+      }
+      const newGame = {
+        ...normalized,
+        players: blindSetup.players,
+        bettingRound: blindSetup.bettingRound,
+        events: [...normalized.events, event, ...blindSetup.events],
+      }
+      saveGame(newGame.gameCode, newGame)
+      return { ...state, game: newGame }
+    }
+
+    case 'UPDATE_SHOWDOWN_RESULT': {
+      const { playerId, rank, handRank } = action
+      const normalized = normalizeGame(game)
+      if (!normalized.players[playerId]) return { ...state, game: normalized }
+      const showdownRanks = { ...(normalized.bettingRound.showdownRanks ?? {}) }
+      const showdownHands = { ...(normalized.bettingRound.showdownHands ?? {}) }
+
+      if (rank) showdownRanks[playerId] = Number(rank)
+      else delete showdownRanks[playerId]
+
+      if (handRank) showdownHands[playerId] = handRank
+      else delete showdownHands[playerId]
+
       const newGame = {
         ...normalized,
         bettingRound: {
-          ...emptyBettingRound,
-          currentTurnIndex: blindPositions.firstToActIndex,
-          dealerIndex: blindPositions.dealerIndex,
-          smallBlindPlayerId: blindPositions.smallBlindPlayerId,
-          bigBlindPlayerId: blindPositions.bigBlindPlayerId,
+          ...normalized.bettingRound,
+          showdownRanks,
+          showdownHands,
+          showdownConfirmations: {},
         },
       }
       saveGame(newGame.gameCode, newGame)
       return { ...state, game: newGame }
     }
 
-    case 'TAKE': {
-      const { playerId, amount } = action
+    case 'CONFIRM_SHOWDOWN': {
+      const { voterId } = action
       const normalized = normalizeGame(game)
-      const player = normalized.players[playerId]
-      if (!player) return state
-      const potTotal = Object.values(normalized.bettingRound.contributions).reduce((sum, value) => sum + value, 0)
-      const availablePot = Math.max(0, potTotal - normalized.bettingRound.potPaidOut)
-      const settledAmount = Math.min(amount, availablePot)
-      if (settledAmount <= 0) return { ...state, game: normalized }
-      const newChips = player.chips + settledAmount
-      const event = { id: generateId(), type: 'take', playerId, playerName: player.name, amount: settledAmount, timestamp: Date.now() }
+      const voter = normalized.players[voterId]
+      if (!voter) return { ...state, game: normalized }
+
+      const showdownConfirmations = { ...(normalized.bettingRound.showdownConfirmations ?? {}), [voterId]: true }
+      const players = getOrderedPlayers(normalized)
+      const allConfirmed = players.length > 0 && players.every(player => showdownConfirmations[player.id])
+
+      const pots = buildPots(
+        normalized.bettingRound.contributions,
+        normalized.bettingRound.foldedPlayerIds,
+        normalized.players
+      )
+      const potPayouts = normalized.bettingRound.potPayouts ?? {}
+      let awardedAmount = 0
+      const nextPotPayouts = { ...potPayouts }
+      const confirmEvent = {
+        id: generateId(),
+        type: 'showdownConfirm',
+        playerId: voterId,
+        playerName: voter.name,
+        timestamp: Date.now(),
+      }
+      const events = [confirmEvent]
+      let nextPlayers = normalized.players
+
+      if (allConfirmed) {
+        const showdownRanks = normalized.bettingRound.showdownRanks ?? {}
+        const updatedPlayers = { ...normalized.players }
+
+        pots.forEach(pot => {
+          const rankedEligibleIds = pot.eligiblePlayerIds.filter(playerId => showdownRanks[playerId])
+          if (rankedEligibleIds.length === 0) return
+          const bestRank = Math.min(...rankedEligibleIds.map(playerId => showdownRanks[playerId]))
+          const winnerIds = rankedEligibleIds.filter(playerId => showdownRanks[playerId] === bestRank)
+          const amount = remainingPotAmount(pot, nextPotPayouts)
+          if (amount <= 0) return
+          awardedAmount += amount
+          nextPotPayouts[pot.id] = (nextPotPayouts[pot.id] ?? 0) + amount
+          const shares = splitAmount(amount, winnerIds, players)
+          Object.entries(shares).forEach(([playerId, share]) => {
+            updatedPlayers[playerId] = {
+              ...updatedPlayers[playerId],
+              chips: updatedPlayers[playerId].chips + share,
+            }
+          })
+          events.push({
+            id: generateId(),
+            type: 'potAward',
+            potId: pot.id,
+            potLabel: pot.label,
+            winnerIds,
+            winnerNames: winnerIds.map(playerId => normalized.players[playerId]?.name ?? 'Unknown'),
+            amount,
+            timestamp: Date.now(),
+          })
+        })
+
+        nextPlayers = updatedPlayers
+      }
+
       const newGame = {
         ...normalized,
         bettingRound: {
           ...normalized.bettingRound,
-          potPaidOut: normalized.bettingRound.potPaidOut + settledAmount,
+          showdownConfirmations,
+          potPaidOut: normalized.bettingRound.potPaidOut + awardedAmount,
+          potPayouts: nextPotPayouts,
         },
-        players: { ...normalized.players, [playerId]: { ...player, chips: newChips } },
-        events: [...normalized.events, event],
+        players: nextPlayers,
+        events: [...normalized.events, ...events],
       }
       saveGame(newGame.gameCode, newGame)
       return { ...state, game: newGame }

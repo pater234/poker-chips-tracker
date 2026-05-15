@@ -15,6 +15,12 @@ function eventMessage(event) {
   if (type === 'bet') {
     return <><strong>{playerName}</strong> bet {amount} chips.</>
   }
+  if (type === 'blind') {
+    return <><strong>{playerName}</strong> posted the {event.blind} blind for {amount} chips.</>
+  }
+  if (type === 'roundStart') {
+    return <>A new round started.</>
+  }
   if (type === 'pokerAction') {
     if (event.action === 'fold') {
       return <><strong>{playerName}</strong> folded.</>
@@ -29,7 +35,19 @@ function eventMessage(event) {
     }
   }
   if (type === 'take') {
-    return <><strong>{playerName}</strong> took {amount} chips.</>
+    return <><strong>{playerName}</strong> took {amount} chips{event.potLabel ? ` from ${event.potLabel}` : ''}.</>
+  }
+  if (type === 'winnerVote') {
+    return <><strong>{playerName}</strong> confirmed <strong>{event.winnerName}</strong> as winner.</>
+  }
+  if (type === 'winnerAward') {
+    return <><strong>{playerName}</strong> won {amount} chips.</>
+  }
+  if (type === 'showdownConfirm') {
+    return <><strong>{playerName}</strong> confirmed the showdown ranks.</>
+  }
+  if (type === 'potAward') {
+    return <><strong>{event.winnerNames.join(', ')}</strong> won {amount} chips from {event.potLabel}.</>
   }
   return null
 }

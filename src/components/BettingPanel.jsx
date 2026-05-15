@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useGame } from '../store/useGameStore'
+import { buildPots, remainingPotAmount } from '../utils/pots'
 
 function orderedPlayers(game) {
   return Object.values(game.players).sort((a, b) => a.joinedAt - b.joinedAt)
@@ -30,7 +31,6 @@ const HAND_RANKS = [
 export default function BettingPanel() {
   const { game, currentPlayerId, dispatch } = useGame()
   const [raiseUnits, setRaiseUnits] = useState(1)
-  const [takeAmount, setTakeAmount] = useState(50)
 
   const player = game?.players[currentPlayerId]
   const settings = game?.settings ?? { smallBlind: 10, bigBlind: 20, betUnit: 'bb', enforceOrder: true }
@@ -38,8 +38,13 @@ export default function BettingPanel() {
   const players = useMemo(() => (game ? orderedPlayers(game) : []), [game])
   if (!player) return null
 
-  const potTotal = Object.values(bettingRound.contributions).reduce((sum, value) => sum + value, 0)
-  const potAmount = Math.max(0, potTotal - (bettingRound.potPaidOut ?? 0))
+  const pots = buildPots(bettingRound.contributions, bettingRound.foldedPlayerIds, game.players)
+  const potPayouts = bettingRound.potPayouts ?? {}
+  const potTotal = pots.reduce((sum, pot) => sum + remainingPotAmount(pot, potPayouts), 0)
+  const showdownRanks = bettingRound.showdownRanks ?? {}
+  const showdownHands = bettingRound.showdownHands ?? {}
+  const showdownConfirmations = bettingRound.showdownConfirmations ?? {}
+  const confirmedCount = players.filter(tablePlayer => showdownConfirmations[tablePlayer.id]).length
   const unitValue = settings.betUnit === 'sb' ? settings.smallBlind : settings.bigBlind
   const unitLabel = settings.betUnit.toUpperCase()
   const contribution = bettingRound.contributions[currentPlayerId] ?? 0
@@ -53,12 +58,12 @@ export default function BettingPanel() {
   const raiseTotal = Math.min(player.chips, toCall + raiseBy)
   const raisePct = maxRaiseUnits > 1 ? `${Math.round(((safeRaiseUnits - 1) / (maxRaiseUnits - 1)) * 100)}%` : '100%'
   const canAct = isYourTurn && !isFolded && player.chips > 0
-  const canCall = isYourTurn && !isFolded && toCall <= player.chips
+  const canCall = isYourTurn && !isFolded && (toCall === 0 || player.chips > 0)
   const canRaise = canAct && raiseTotal > toCall
-  const settleMax = Math.max(0, potAmount)
-  const settleStep = Math.min(unitValue, Math.max(1, settleMax))
-  const take = settleMax > 0 ? clamp(takeAmount, 1, settleMax) : 0
-  const takePct = settleMax > 1 ? `${Math.round(((take - 1) / (settleMax - 1)) * 100)}%` : '100%'
+  const allPotsHaveRankedEligiblePlayer = pots.length > 0 && pots.every(pot =>
+    pot.eligiblePlayerIds.some(playerId => showdownRanks[playerId])
+  )
+  const canConfirmShowdown = potTotal > 0 && allPotsHaveRankedEligiblePlayer
 
   const blindRoleFor = playerId => {
     if (playerId === bettingRound.smallBlindPlayerId) return 'SB'
@@ -86,10 +91,17 @@ export default function BettingPanel() {
     dispatch({ type: 'POKER_ACTION', playerId: currentPlayerId, pokerAction: 'fold' })
   }
 
-  const handleTake = () => {
-    if (take <= 0) return
-    dispatch({ type: 'TAKE', playerId: currentPlayerId, amount: take })
-    setTakeAmount(50)
+  const updateShowdownResult = (playerId, update) => {
+    dispatch({
+      type: 'UPDATE_SHOWDOWN_RESULT',
+      playerId,
+      rank: update.rank ?? showdownRanks[playerId],
+      handRank: update.handRank ?? showdownHands[playerId],
+    })
+  }
+
+  const handleConfirmShowdown = () => {
+    dispatch({ type: 'CONFIRM_SHOWDOWN', voterId: currentPlayerId })
   }
 
   return (
@@ -102,8 +114,34 @@ export default function BettingPanel() {
       <div className="table-flow">
         <div className="pot-card">
           <span className="status-label">Pot</span>
-          <strong>{potAmount}</strong>
-          <span>{Object.keys(bettingRound.contributions).length} in this round</span>
+          <strong>{potTotal}</strong>
+          <span>{pots.length || 1} pot{pots.length === 1 ? '' : 's'} live</span>
+        </div>
+
+        <div className="side-pot-card">
+          <div className="order-heading">
+            <span className="status-label">Pots</span>
+            <strong>Main + side</strong>
+          </div>
+          <div className="pot-list">
+            {(pots.length > 0 ? pots : [{ id: 'main', label: 'Main pot', amount: 0, eligibleNames: [] }]).map(pot => {
+              const remaining = remainingPotAmount(pot, potPayouts)
+              return (
+                <button
+                  key={pot.id}
+                  className="pot-row"
+                  disabled
+                  type="button"
+                >
+                  <span>
+                    <strong>{pot.label}</strong>
+                    <em>{pot.eligibleNames.length > 0 ? pot.eligibleNames.join(', ') : 'No eligible players'}</em>
+                  </span>
+                  <b>{remaining}</b>
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         <div className="order-card">
@@ -233,7 +271,7 @@ export default function BettingPanel() {
 
       <div className="action-grid">
         <button className="btn btn-secondary" onClick={handleCall} disabled={!canCall}>
-          {toCall > 0 ? `Call ${toCall}` : 'Check'}
+          {toCall > player.chips ? `All-in ${player.chips}` : toCall > 0 ? `Call ${toCall}` : 'Check'}
         </button>
         <button className="btn btn-primary" onClick={handleRaise} disabled={!canRaise}>
           {bettingRound.currentBet > 0 ? `Raise ${raiseTotal}` : `Bet ${raiseTotal}`}
@@ -252,38 +290,59 @@ export default function BettingPanel() {
         </button>
       </div>
 
-      <div className="take-panel">
-        <div className="take-heading">Settle chips</div>
-        <div className="amount-row">
-          <button
-            className="stepper-btn"
-            onClick={() => setTakeAmount(prev => clamp(prev - settleStep, 1, settleMax))}
-            disabled={settleMax === 0}
-          >
-            -
-          </button>
-          <input
-            type="range"
-            className="slider"
-            min={settleMax > 0 ? 1 : 0}
-            max={settleMax || 1}
-            value={take}
-            step={settleStep}
-            onChange={e => setTakeAmount(Number(e.target.value))}
-            style={{ '--pct': takePct }}
-            disabled={settleMax === 0}
-          />
-          <button
-            className="stepper-btn"
-            onClick={() => setTakeAmount(prev => clamp(prev + settleStep, 1, settleMax))}
-            disabled={settleMax === 0}
-          >
-            +
-          </button>
+      <div className="showdown-panel">
+        <div className="take-heading">
+          Showdown ranks
+          <span>{confirmedCount}/{players.length} confirmed</span>
         </div>
-        <button className="btn btn-secondary" onClick={handleTake} disabled={settleMax === 0}>
-          {settleMax > 0 ? `Take ${take}` : 'Pot empty'}
+        <div className="showdown-list">
+          {players.map(tablePlayer => {
+            const folded = bettingRound.foldedPlayerIds.includes(tablePlayer.id)
+            const rank = showdownRanks[tablePlayer.id] ?? ''
+            const handRank = showdownHands[tablePlayer.id] ?? ''
+            return (
+              <div
+                key={tablePlayer.id}
+                className={`showdown-row ${folded ? 'folded' : ''}`}
+              >
+                <span className="showdown-player">{tablePlayer.name}</span>
+                <select
+                  className="showdown-select"
+                  value={handRank}
+                  disabled={folded}
+                  onChange={e => updateShowdownResult(tablePlayer.id, { handRank: e.target.value })}
+                >
+                  <option value="">Hand</option>
+                  {HAND_RANKS.map(hand => (
+                    <option key={hand} value={hand}>{hand}</option>
+                  ))}
+                </select>
+                <select
+                  className="rank-select"
+                  value={rank}
+                  disabled={folded}
+                  onChange={e => updateShowdownResult(tablePlayer.id, { rank: e.target.value })}
+                >
+                  <option value="">Rank</option>
+                  {players.map((_, index) => {
+                    const value = index + 1
+                    return <option key={value} value={value}>{value}</option>
+                  })}
+                </select>
+              </div>
+            )
+          })}
+        </div>
+        <button
+          className="btn btn-primary"
+          onClick={handleConfirmShowdown}
+          disabled={!canConfirmShowdown}
+        >
+          Confirm ranks
         </button>
+        <div className="turn-note">
+          Rank 1 wins first. Give tied players the same rank and the app will split eligible pots.
+        </div>
       </div>
     </div>
   )
